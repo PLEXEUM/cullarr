@@ -291,19 +291,19 @@ async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
     """
     conn = get_connection()
     try:
+        # Try collection_id first — collection cards send the collection_id,
+        # and a movie_id lookup can accidentally match an unrelated movie whose
+        # numeric id equals the collection id.
         existing = conn.execute(
-            "SELECT movie_id, movie_title, collection_id FROM scored_movies_cache WHERE movie_id = ?",
+            "SELECT movie_id, movie_title, collection_id, collection_name FROM scored_movies_cache WHERE collection_id = ? LIMIT 1",
             (movie_id,)
         ).fetchone()
 
-        # Collection cards send the collection_id in place of a movie_id —
-        # fall back to a collection_id lookup when no movie row matches.
         if not existing:
             existing = conn.execute(
-                "SELECT movie_id, movie_title, collection_id FROM scored_movies_cache WHERE collection_id = ? LIMIT 1",
+                "SELECT movie_id, movie_title, collection_id, collection_name FROM scored_movies_cache WHERE movie_id = ?",
                 (movie_id,)
             ).fetchone()
-
         if not existing:
             raise HTTPException(status_code=404, detail="Movie not found in cache")
 
@@ -315,6 +315,11 @@ async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
                 "UPDATE scored_movies_cache SET keep_forever = ? WHERE collection_id = ?",
                 (keep_value, collection_id)
             )
+            if existing["collection_name"]:
+                conn.execute(
+                    "UPDATE scored_movies_cache SET keep_forever = ? WHERE collection_name = ?",
+                    (keep_value, existing["collection_name"])
+                )
             conn.commit()
             logger.info(
                 f"Set keep_forever={keep_value} for collection {collection_id} "
