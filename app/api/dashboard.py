@@ -940,6 +940,14 @@ async def _get_score_queue_from_cache(page: int, per_page: int, sort_by: str = "
         else:
             individuals.append(item)
 
+    # Ensure grouped collection entries have a collection_id (from first member with one)
+    for cname in collections:
+        if not collections[cname].get("collection_id"):
+            for m in collections[cname]["movies"]:
+                if m.get("collection_id"):
+                    collections[cname]["collection_id"] = m["collection_id"]
+                    break
+
     # After building all collections, set movie_year and calculate final rating average
     for cname in collections:
         if collections[cname].get("year_min"):
@@ -1154,6 +1162,14 @@ async def search_score_queue(
 
             else:
                 individuals.append(item)
+
+        # Ensure grouped collection entries have a collection_id (from first member with one)
+        for cname in collections:
+            if not collections[cname].get("collection_id"):
+                for m in collections[cname]["movies"]:
+                    if m.get("collection_id"):
+                        collections[cname]["collection_id"] = m["collection_id"]
+                        break
 
         # After building all collections, set movie_year and calculate final rating average
         for cname in collections:
