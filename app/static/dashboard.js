@@ -136,7 +136,10 @@ async function toggleKeep(movieId, keep, checkbox = null) {
         const data = await res.json();
 
         if (res.ok) {
-            // Refresh the grids so the badge appears/disappears
+            if (checkbox) {
+                const card = checkbox.closest('.poster-card');
+                if (card) card.dataset.keepForever = keep ? 'true' : 'false';
+            }
             await loadScheduledDeletions();
             await loadQueueStatus();
             await loadScoreQueue();
