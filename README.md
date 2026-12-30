@@ -192,8 +192,6 @@ For collections, the Keep box applies to the entire collection (all members).
 
 ### Dry Run Mode
 
-### Dry Run Mode
-
 Enable the **"Dry Run"** checkbox to preview results without making changes.
 
 ### Deletion Staggering
