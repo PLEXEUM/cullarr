@@ -279,6 +279,64 @@ async def remove_from_queue(movie_id: int) -> Dict[str, Any]:
         conn.close()
 
 
+@router.post("/dashboard/keep/{movie_id}")
+async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
+    """
+    Set or clear the keep_forever flag for a movie or collection.
+
+    - If the movie is part of a collection, the flag is applied to all members
+      (keep is collection-level, matching collection-as-scheduling-unit semantics).
+    - This endpoint ONLY sets the flag. It does not touch scheduled_for_deletion,
+      scheduled_date, or Plex. Those reconcile on the next score run.
+    """
+    conn = get_connection()
+    try:
+        existing = conn.execute(
+            "SELECT movie_id, movie_title, collection_id FROM scored_movies_cache WHERE movie_id = ?",
+            (movie_id,)
+        ).fetchone()
+
+        if not existing:
+            raise HTTPException(status_code=404, detail="Movie not found in cache")
+
+        collection_id = existing["collection_id"]
+        keep_value = 1 if keep else 0
+
+        if collection_id:
+            conn.execute(
+                "UPDATE scored_movies_cache SET keep_forever = ? WHERE collection_id = ?",
+                (keep_value, collection_id)
+            )
+            logger.info(
+                f"Set keep_forever={keep_value} for collection {collection_id} "
+                f"(triggered by movie {movie_id})"
+            )
+            return {
+                "success": True,
+                "keep_forever": keep,
+                "collection_id": collection_id,
+                "message": f"Collection {'kept' if keep else 'unkept'}",
+            }
+        else:
+            conn.execute(
+                "UPDATE scored_movies_cache SET keep_forever = ? WHERE movie_id = ?",
+                (keep_value, movie_id)
+            )
+            logger.info(f"Set keep_forever={keep_value} for movie {movie_id} ({existing['movie_title']})")
+            return {
+                "success": True,
+                "keep_forever": keep,
+                "message": f"Movie {'kept' if keep else 'unkept'}",
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to set keep_forever for movie {movie_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update keep status")
+    finally:
+        conn.close()
+
+
 @router.post("/dashboard/scheduled/{movie_id}")
 async def manually_queue_movie(movie_id: int) -> Dict[str, Any]:
     """
@@ -793,7 +851,7 @@ async def _get_score_queue_from_cache(page: int, per_page: int, sort_by: str = "
                     size_gb, age_days, quality, monitored, normalized_score,
                     raw_score, factors, plex_play_count,
                     collection_name, collection_id, is_collection, cached_at,
-                    scheduled_for_deletion, scheduled_date, manual_for_deletion, poster_url, individual_normalized_score, individual_raw_score
+                    scheduled_for_deletion, scheduled_date, manual_for_deletion, poster_url, individual_normalized_score, individual_raw_score, keep_forever
             FROM scored_movies_cache
             {where_clause}
         """
@@ -836,6 +894,7 @@ async def _get_score_queue_from_cache(page: int, per_page: int, sort_by: str = "
                     "plex_play_count": 0,
                     "scheduled_for_deletion": False,
                     "manual_for_deletion": False,
+                    "keep_forever": False,
                     "poster_url": None,
                 }
             
@@ -859,6 +918,10 @@ async def _get_score_queue_from_cache(page: int, per_page: int, sort_by: str = "
             # Track if any movie in collection is manually queued
             if item.get("manual_for_deletion"):
                 collections[cname]["manual_for_deletion"] = True
+
+            # Track if any movie in collection is kept (keep is collection-level)
+            if item.get("keep_forever"):
+                collections[cname]["keep_forever"] = True
 
             # Track the earliest scheduled_date (or just any non-null date)
             if item.get("scheduled_date") and not collections[cname].get("scheduled_date"):
@@ -967,7 +1030,7 @@ async def search_score_queue(
                     size_gb, age_days, quality, monitored, normalized_score,
                     raw_score, factors, plex_play_count,
                     collection_name, collection_id, is_collection, manual_for_deletion, 
-                    scheduled_for_deletion, poster_url, individual_normalized_score, individual_raw_score
+                    scheduled_for_deletion, poster_url, individual_normalized_score, individual_raw_score, keep_forever
                 FROM scored_movies_cache
                 WHERE LOWER(movie_title) LIKE ? 
                 OR LOWER(collection_name) LIKE ?
@@ -995,7 +1058,7 @@ async def search_score_queue(
                     size_gb, age_days, quality, monitored, normalized_score,
                     raw_score, factors, plex_play_count,
                     collection_name, collection_id, is_collection, manual_for_deletion, 
-                    scheduled_for_deletion, poster_url, individual_normalized_score, individual_raw_score
+                    scheduled_for_deletion, poster_url, individual_normalized_score, individual_raw_score, keep_forever
                 FROM scored_movies_cache
                 WHERE LOWER(movie_title) LIKE ? 
                 OR LOWER(collection_name) LIKE ?
@@ -1042,6 +1105,7 @@ async def search_score_queue(
                         "plex_play_count": 0,
                         "scheduled_for_deletion": False,
                         "manual_for_deletion": False,
+                        "keep_forever": False,
                          "scheduled_date": None,
                          "poster_url": None,
                     }
@@ -1069,6 +1133,10 @@ async def search_score_queue(
                 # Track if any movie in collection is manually queued
                 if item.get("manual_for_deletion"):
                     collections[cname]["manual_for_deletion"] = True
+
+                # Track if any movie in collection is kept (keep is collection-level)
+                if item.get("keep_forever"):
+                    collections[cname]["keep_forever"] = True
 
                 # Track the earliest scheduled_date (or just any non-null date)
                 if item.get("scheduled_date") and not collections[cname].get("scheduled_date"):

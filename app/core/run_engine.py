@@ -452,7 +452,7 @@ async def run_score_cycle():
                 for member in entry.get("movies", []):
                     # Check if movie already exists to determine if it's manual
                     existing = conn.execute(
-                        "SELECT manual_for_deletion, scheduled_date FROM scored_movies_cache WHERE movie_id = ?",
+                        "SELECT manual_for_deletion, scheduled_date, keep_forever FROM scored_movies_cache WHERE movie_id = ?",
                         (member["movie_id"],)
                     ).fetchone()
         
@@ -504,6 +504,7 @@ async def run_score_cycle():
                         # AUTO MOVIE - Use INSERT OR REPLACE
                         manual_value = existing[0] if existing else 0
                         scheduled_date_value = existing[1] if existing else None
+                        keep_value = existing[2] if existing else 0
             
                         poster_url = get_poster_url(member["movie_id"])
                         conn.execute("""
@@ -512,8 +513,8 @@ async def run_score_cycle():
                              size_gb, age_days, quality, monitored, normalized_score,
                              raw_score, factors, plex_play_count,
                              collection_name, collection_id, is_collection,
-                             scheduled_for_deletion, scheduled_date, poster_url, cached_at, manual_for_deletion, individual_normalized_score, individual_raw_score)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)
+                             scheduled_for_deletion, scheduled_date, poster_url, cached_at, manual_for_deletion, keep_forever, individual_normalized_score, individual_raw_score)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
                         """, (
                             member["movie_id"],
                             member["movie_title"],
@@ -535,6 +536,7 @@ async def run_score_cycle():
                             scheduled_date_value,
                             poster_url,
                             manual_value,
+                            keep_value,
                             member.get("score", 0),
                             member.get("raw_score", 0),
                         ))
@@ -542,7 +544,7 @@ async def run_score_cycle():
             else:
                 # Check if movie already exists to determine if it's manual
                 existing = conn.execute(
-                    "SELECT manual_for_deletion, scheduled_date FROM scored_movies_cache WHERE movie_id = ?",
+                    "SELECT manual_for_deletion, scheduled_date, keep_forever FROM scored_movies_cache WHERE movie_id = ?",
                     (entry["movie_id"],)
                 ).fetchone()
     
@@ -594,6 +596,7 @@ async def run_score_cycle():
                     # AUTO MOVIE - Use INSERT OR REPLACE
                     manual_value = existing[0] if existing else 0
                     scheduled_date_value = existing[1] if existing else None
+                    keep_value = existing[2] if existing else 0
                     poster_url = get_poster_url(entry["movie_id"])
         
                     conn.execute("""
@@ -602,8 +605,8 @@ async def run_score_cycle():
                          size_gb, age_days, quality, monitored, normalized_score,
                          raw_score, factors, plex_play_count,
                          collection_name, collection_id, is_collection,
-                         scheduled_for_deletion, scheduled_date, poster_url, cached_at, manual_for_deletion)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                         scheduled_for_deletion, scheduled_date, poster_url, cached_at, manual_for_deletion, keep_forever)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)
                     """, (
                         entry["movie_id"],
                         entry["movie_title"],
@@ -625,6 +628,7 @@ async def run_score_cycle():
                         scheduled_date_value,
                         poster_url,
                         manual_value,
+                        keep_value,
                     ))
         
         conn.commit()
@@ -685,7 +689,7 @@ async def run_score_cycle():
                 f"Queue over cap ({currently_queued}/{max_queued}) due to manual entries — {pause_reason}"
             )
 
-        # Get all movies sorted by normalized_score (highest first) - exclude manual
+        # Get all movies sorted by normalized_score (highest first) - exclude manual and kept
         # For collections, use collection_id as the unique identifier (one slot per collection)
         all_movies = conn.execute("""
             SELECT 
@@ -693,7 +697,13 @@ async def run_score_cycle():
                 MAX(normalized_score) as normalized_score,
                 MIN(scheduled_date) as scheduled_date
             FROM scored_movies_cache
-            WHERE normalized_score > ? AND manual_for_deletion = 0
+            WHERE normalized_score > ? 
+              AND manual_for_deletion = 0
+              AND keep_forever = 0
+              AND (collection_id IS NULL OR collection_id NOT IN (
+                  SELECT DISTINCT collection_id FROM scored_movies_cache 
+                  WHERE keep_forever = 1 AND collection_id IS NOT NULL
+              ))
             GROUP BY COALESCE(collection_id, movie_id)
             ORDER BY MAX(normalized_score) DESC
         """, (threshold,)).fetchall()
@@ -824,11 +834,12 @@ async def run_score_cycle():
         conn.execute("""
             UPDATE scored_movies_cache 
             SET scheduled_for_deletion = 0, scheduled_date = NULL
-            WHERE movie_id NOT IN (
+            WHERE (movie_id NOT IN (
                 SELECT movie_id FROM scored_movies_cache 
                 WHERE scheduled_for_deletion = 1
             )
-            AND manual_for_deletion = 0
+            AND manual_for_deletion = 0)
+            OR keep_forever = 1
         """)
 
         # ===== STEP 6a: Ensure manually queued movies remain scheduled =====
@@ -836,6 +847,7 @@ async def run_score_cycle():
             UPDATE scored_movies_cache 
             SET scheduled_for_deletion = 1 
             WHERE manual_for_deletion = 1
+            AND keep_forever = 0
         """)
         logger.info(f"Preserved manually queued movies in schedule")
         
@@ -866,6 +878,28 @@ async def run_score_cycle():
                 removed_movies_list = [dict(row) for row in removed_movies_data]
                 logger.info(f"Removing {len(removed_movies_list)} movies from Plex collection (fell out of queue due to reranking)")
                 await _remove_plex_collections(plex_client, removed_movies_list, plex_library_map)
+
+        # ===== STEP 6e: Remove kept movies from Plex collection =====
+        # Kept movies must not stay in "Movies Leaving Soon". This catches any
+        # kept movie still in the collection that STEP 6d didn't already cover
+        # (e.g., kept but not previously in existing_scheduled). Movies already
+        # handled by STEP 6d are excluded to avoid duplicate Plex calls.
+        if plex_enabled and plex_client and plex_config and plex_config["collection_key"]:
+            kept_movies = conn.execute(
+                "SELECT movie_id, movie_title, movie_year, tmdb_id FROM scored_movies_cache WHERE keep_forever = 1"
+            ).fetchall()
+            if kept_movies:
+                already_removed = set(removed_movie_ids or set())
+                kept_movies_to_remove = [
+                    dict(m) for m in kept_movies if m["movie_id"] not in already_removed
+                ]
+                if kept_movies_to_remove:
+                    logger.info(f"Removing {len(kept_movies_to_remove)} kept movies from Plex collection")
+                    await _remove_plex_collections(
+                        plex_client,
+                        kept_movies_to_remove,
+                        plex_library_map
+                    )
         
         scheduled_count = conn.execute(
             "SELECT COUNT(*) as count FROM scored_movies_cache WHERE scheduled_for_deletion = 1"
@@ -989,6 +1023,7 @@ async def run_cull_cycle(dry_run: bool = False):
             WHERE scheduled_for_deletion = 1 
             AND scheduled_date IS NOT NULL 
             AND scheduled_date <= ?
+            AND keep_forever = 0
         """, (now,)).fetchall()
 
         if not due_movies:

@@ -148,7 +148,8 @@ def init_db():
             scheduled_date DATETIME,
             cached_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             manual_for_deletion BOOLEAN DEFAULT 0,
-            poster_url TEXT
+            poster_url TEXT,
+            keep_forever BOOLEAN DEFAULT 0
         )
     """)
 
@@ -419,6 +420,13 @@ def migrate_db():
     try:
         cursor.execute("ALTER TABLE scored_movies_cache ADD COLUMN poster_url TEXT")
         print("Migration applied: added poster_url to scored_movies_cache")
+    except Exception:
+        pass  # Column already exists, safe to ignore
+
+    # Migration: Add keep_forever to scored_movies_cache
+    try:
+        cursor.execute("ALTER TABLE scored_movies_cache ADD COLUMN keep_forever BOOLEAN DEFAULT 0")
+        print("Migration applied: added keep_forever to scored_movies_cache")
     except Exception:
         pass  # Column already exists, safe to ignore
 

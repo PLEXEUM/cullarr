@@ -17,6 +17,7 @@ Cullarr is an automated movie management tool that intelligently scores and remo
 - **Deletion Staggering** - Spread deletions across multiple days
 - **Log Management** - Configurable logging with in-app viewer
 - **Deletion History** - Track successful and failed deletions
+- **Keep Forever** - Permanently exclude any movie or collection from deletion
 
 ---
 
@@ -128,6 +129,8 @@ Cullarr adds a **minimum score** (base floor) to every movie to ensure even the 
 
 Without a floor, the safest movies would cluster near 0, making it difficult to distinguish between them. The floor creates meaningful separation at the bottom of the queue.
 
+**Note:** Movies marked **Keep** (see "Keeping a Movie" under Usage) have their score set to 0 on the next score run, so they display at the base floor. They never enter the scheduled queue regardless of the floor value or the minimum score threshold.
+
 **Example:**
 | Raw Score | Floor = 0 | Floor = 10 | Floor = 20 |
 |-----------|-----------|------------|------------|
@@ -173,6 +176,22 @@ Scores are displayed on a 0-100 scale, with a **configurable base floor** (defau
 - **Score Queue** – Browse scored movies by deletion priority
 - **Deletion History** – Review past deletions and failures
 
+### Keeping a Movie
+
+To permanently exclude a movie (or an entire collection) from deletion:
+
+1. Click a poster to open its **details card**
+2. Check the **Keep** box in the footer, next to the Close button
+3. A 🔒 **Kept** badge appears on the card immediately
+
+Checking **Keep** only sets the flag — nothing else changes right away. On the **next score run**, the movie's score drops to the score base floor, it is removed from the scheduled queue, and it is removed from the Plex "Movies Leaving Soon" collection. The movie file itself is never touched in Radarr or Plex.
+
+Kept movies stay visible in the Score Queue (searchable by title) with the 🔒 Kept badge, so you can open the details card and uncheck **Keep** at any time to allow scoring again. Unchecking also resolves on the next score run.
+
+For collections, the Keep box applies to the entire collection (all members).
+
+### Dry Run Mode
+
 ### Dry Run Mode
 
 Enable the **"Dry Run"** checkbox to preview results without making changes.
@@ -186,6 +205,7 @@ Set **"Deletions per day"** to spread deletions across multiple days.
 - **Protection Days** – New movies have age score of zero
 - **Plex Watch History** – Recently watched movies are protected
 - **Collections** – Entire collections count as one queue slot
+- **Keep Forever** – Checked movies are permanently excluded from deletion (score drops to base floor on next score run; never scheduled; cull runs skip them)
 
 ---
 
@@ -202,6 +222,7 @@ Set **"Deletions per day"** to spread deletions across multiple days.
 | `/api/run/cull` | POST | Trigger cull run |
 | `/api/run/status` | GET | Get running status |
 | `/api/dashboard/queue-status` | GET | Queue and health |
+| `/api/dashboard/keep/{movie_id}` | POST | Set or clear keep-forever flag (`?keep=true\|false`) |
 | `/api/logs` | GET/DELETE | Log management |
 
 ---

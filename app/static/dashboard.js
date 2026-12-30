@@ -129,6 +129,28 @@ async function removeFromQueue(movieId, title, isCollection = false, event = nul
     }
 }
 
+// Toggle the keep_forever flag for a movie or collection
+async function toggleKeep(movieId, keep, checkbox = null) {
+    try {
+        const res = await fetch(`/api/dashboard/keep/${movieId}?keep=${keep}`, { method: 'POST' });
+        const data = await res.json();
+
+        if (res.ok) {
+            // Refresh the grids so the badge appears/disappears
+            await loadScheduledDeletions();
+            await loadQueueStatus();
+            await loadScoreQueue();
+        } else {
+            showToast(data.detail || 'Failed to update keep status', 'error');
+            // Revert the checkbox on failure
+            if (checkbox) checkbox.checked = !keep;
+        }
+    } catch (e) {
+        showToast('Error: ' + e.message, 'error');
+        if (checkbox) checkbox.checked = !keep;
+    }
+}
+
 // Score Queue - Load and render as poster grid
 async function loadScoreQueue() {
     try {
@@ -208,16 +230,18 @@ async function loadScoreQueue() {
             const moviesData = isCollection ? JSON.stringify(movie.movies || []).replace(/'/g, "&#39;") : '[]';
 
             // Add collection badge if this is a collection  ← THIS LINE
-            const collectionBadge = isCollection ? `<span class="collection-badge">📁 Collection</span>` : ''; 
+            const collectionBadge = isCollection ? `<span class="collection-badge">📁 Collection</span>` : '';
+            const keptBadge = movie.keep_forever ? `<span class="kept-badge">🔒 Kept</span>` : '';
             
             return `
-                <div class="poster-card" data-movie-id="${movieId}" data-title="${title}" data-score="${movie.normalized_score}" data-factors='${factorsJson}' data-is-collection="${isCollection}" data-movies='${moviesData}' data-movie-count="${movie.movie_count || 0}">
+                <div class="poster-card" data-movie-id="${movieId}" data-title="${title}" data-score="${movie.normalized_score}" data-factors='${factorsJson}' data-is-collection="${isCollection}" data-movies='${moviesData}' data-movie-count="${movie.movie_count || 0}" data-keep-forever="${movie.keep_forever ? 'true' : 'false'}">
                     <div class="poster-image-container">
                         <img src="${posterUrl}" alt="${title}" class="poster-image" loading="lazy" onerror="this.src='/static/no-poster.png'">
                         <div class="poster-overlay">
                             <button class="details-overlay-btn">🔍 Details</button>
                         </div>
                         ${collectionBadge}
+                        ${keptBadge}
                     </div>
                     <div class="poster-meta-bar">
                         <span class="score-badge ${scoreClass}">${movie.normalized_score.toFixed(1)}</span>
@@ -242,6 +266,7 @@ async function loadScoreQueue() {
                 const score = parseFloat(card.dataset.score);
                 const isCollection = card.dataset.isCollection === 'true';
                 const movieCount = parseInt(card.dataset.movieCount || '0');
+                const keepForever = card.dataset.keepForever === 'true';
                 
                 let factors = [];
                 let movies = [];
@@ -264,7 +289,7 @@ async function loadScoreQueue() {
                     }
                 }
                 
-                showScoreDetails(title, score, factors, isCollection, movies, movieCount);
+showScoreDetails(title, score, factors, isCollection, movies, movieCount, keepForever, parseInt(card.dataset.movieId));
             });
         });
         
@@ -574,9 +599,10 @@ function renderScheduledGrid(data, radarrOffline = false) {
         const moviesData = isCollection ? JSON.stringify(item.movies || []).replace(/'/g, "&#39;") : '[]';
 
         const collectionBadge = isCollection ? `<span class="collection-badge">📁 Collection</span>` : '';
+        const keptBadge = item.keep_forever ? `<span class="kept-badge">🔒 Kept</span>` : '';
         
         return `
-            <div class="poster-card" data-movie-id="${movieId}" data-title="${title}" data-score="${item.normalized_score}" data-factors='${factorsJson}' data-is-collection="${isCollection}" data-movies='${moviesData}' data-movie-count="${item.movie_count || 0}">
+            <div class="poster-card" data-movie-id="${movieId}" data-title="${title}" data-score="${item.normalized_score}" data-factors='${factorsJson}' data-is-collection="${isCollection}" data-movies='${moviesData}' data-movie-count="${item.movie_count || 0}" data-keep-forever="${item.keep_forever ? 'true' : 'false'}">
                 <div class="poster-image-container">
                     <img src="${posterUrl}" alt="${title}" class="poster-image" loading="lazy" onerror="this.src='/static/no-poster.png'">
                     <div class="poster-overlay">
@@ -584,6 +610,7 @@ function renderScheduledGrid(data, radarrOffline = false) {
                     </div>
                     ${countdownText ? `<div class="countdown-badge">${countdownText}</div>` : ''}
                     ${collectionBadge}
+                    ${keptBadge}
                     </div>
                 <div class="poster-meta-bar">
                     <span class="score-badge ${scoreClass}">${item.normalized_score.toFixed(1)}</span>
@@ -605,6 +632,7 @@ function renderScheduledGrid(data, radarrOffline = false) {
             const score = parseFloat(card.dataset.score);
             const isCollection = card.dataset.isCollection === 'true';
             const movieCount = parseInt(card.dataset.movieCount || '0');
+            const keepForever = card.dataset.keepForever === 'true';
             
             let factors = [];
             let movies = [];
@@ -627,7 +655,7 @@ function renderScheduledGrid(data, radarrOffline = false) {
                 }
             }
             
-            showScoreDetails(title, score, factors, isCollection, movies, movieCount);
+                showScoreDetails(title, score, factors, isCollection, movies, movieCount, keepForever, parseInt(card.dataset.movieId));
         });
     });
     
@@ -672,8 +700,11 @@ function handleScheduledDetailsClick(e) {
             console.error('Failed to parse movies:', err);
         }
     }
-    
-    showScoreDetails(title, score, factors, isCollection, movies, movieCount);
+
+    const keepForever = btn.getAttribute('data-keep-forever') === 'true';
+    const movieId = parseInt(btn.getAttribute('data-movie-id'));
+
+    showScoreDetails(title, score, factors, isCollection, movies, movieCount, keepForever, movieId);
 }
 
 // Trigger score run
@@ -920,7 +951,7 @@ function formatWatchedDetailsMobile(details) {
 // ========== END HELPER FUNCTION ==========
 
 // Score details modal - handles both individual movies and collections
-function showScoreDetails(title, score, factors, isCollection = false, movies = [], movieCount = 0) {
+function showScoreDetails(title, score, factors, isCollection = false, movies = [], movieCount = 0, keepForever = false, movieId = null) {
     // Remove any existing modal
     const existingModal = document.getElementById('score-modal');
     if (existingModal) existingModal.remove();
@@ -1049,6 +1080,7 @@ function showScoreDetails(title, score, factors, isCollection = false, movies = 
     modal.id = 'score-modal';
     modal.className = 'fixed inset-0 flex items-center justify-center z-50';
     modal.style.background = 'rgba(0,0,0,0.6)';
+    modal.dataset.movieId = movieId;
     modal.innerHTML = `
         <div class="card rounded-xl p-6 w-full max-w-2xl mx-4" style="max-height: 85vh; overflow-y: auto;">
             <div class="flex justify-between items-start mb-4">
@@ -1063,7 +1095,11 @@ function showScoreDetails(title, score, factors, isCollection = false, movies = 
                     class="text-lg leading-none" style="color: var(--text-secondary)">✕</button>
             </div>
             ${contentHtml}
-            <div class="border-t pt-4 mt-4 flex justify-end" style="border-color: var(--border-color)">
+            <div class="border-t pt-4 mt-4 flex justify-between items-center" style="border-color: var(--border-color)">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="keep-checkbox" class="accent-indigo-500" ${keepForever ? 'checked' : ''}>
+                    <span class="text-sm">Keep</span>
+                </label>
                 <button onclick="document.getElementById('score-modal').remove()"
                     class="px-4 py-2 rounded-lg text-sm" style="background: var(--accent); color: white;">
                     Close
@@ -1098,6 +1134,15 @@ function showScoreDetails(title, score, factors, isCollection = false, movies = 
             }
         });
     });
+
+    // Keep checkbox — POST to /api/dashboard/keep/{movieId}
+    const keepCheckbox = document.getElementById('keep-checkbox');
+    if (keepCheckbox) {
+        const modalMovieId = parseInt(modal.dataset.movieId);
+        keepCheckbox.addEventListener('change', (e) => {
+            toggleKeep(modalMovieId, e.target.checked, e.target);
+        });
+    }
 
 }
 

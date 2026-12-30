@@ -153,10 +153,12 @@ async def _run_dry_score(run_id: str):
                 f"[Dry run] Queue over cap ({currently_queued}/{max_queued}) due to manual entries — {pause_reason}"
             )
 
-        # Filter: not already queued AND score > threshold
+        # Filter: not already queued, not kept, AND score > threshold
         candidates = []
         for entry in scored:
             if entry.get("normalized_score", 0) <= threshold:
+                continue
+            if entry.get("keep_forever"):
                 continue
             if entry.get("is_collection"):
                 member_ids = {m["movie_id"] for m in entry.get("movies", [])}

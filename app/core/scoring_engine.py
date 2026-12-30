@@ -404,6 +404,13 @@ class ScoringEngine:
             raw_score = 0.0
         # ===== END APPLY =====
 
+        # ===== APPLY KEEP FOREVER =====
+        # Kept movies are permanently excluded from deletion — treat like protection.
+        keep_forever = bool(movie.get("keep_forever", False))
+        if keep_forever:
+            raw_score = 0.0
+        # ===== END KEEP FOREVER =====
+
         # Build factor breakdown (monitored factor removed)
         factors = [
             {
@@ -451,6 +458,7 @@ class ScoringEngine:
             "factors": factors,
             "watched_details": watched_details,
             "plex_play_count": play_count,
+            "keep_forever": keep_forever,
         }
     
     def _get_watched_details(self, play_count: int, watched_details: dict, plex_enabled: bool, age_days: int, protection_days: int) -> str:
@@ -541,6 +549,10 @@ class ScoringEngine:
             else:
                 avg_score = sum(m["raw_score"] for m in movies) / len(movies)
                 protection_reason = None
+
+            # If any member is kept, the whole collection is kept
+            if any(m.get("keep_forever", False) for m in movies):
+                avg_score = 0.0
             
             total_size = sum(m["size_gb"] for m in movies)
             oldest_age = max(m["age_days"] for m in movies)
@@ -565,6 +577,7 @@ class ScoringEngine:
                 "protected": collection_protected,
                 "protection_reason": protection_reason,
                 "poster_url": movies[0].get("poster_url"),
+                "keep_forever": any(m.get("keep_forever", False) for m in movies),
             })
 
         return result
@@ -606,6 +619,7 @@ class ScoringEngine:
                     "protection_reason": result.get("protection_reason"),
                     "plex_play_count": result.get("plex_play_count", 0),
                     "poster_url": movie.get("remotePoster"),
+                    "keep_forever": result.get("keep_forever", False),
                 })
 
         # Sort by raw score (highest first)
