@@ -301,7 +301,11 @@ showScoreDetails(title, score, factors, isCollection, movies, movieCount, keepFo
                 const title = btn.dataset.title;
                 const isCollection = btn.dataset.isCollection === 'true';
                 const movieCount = parseInt(btn.dataset.movieCount || '1');
-                manualQueueMovie(movieId, title, isCollection, movieCount, e);
+                if (isCollection) {
+                    manualQueueCollection(movieId, title, movieCount);
+                } else {
+                    manualQueueMovie(movieId, title, isCollection, movieCount, e);
+                }
             });
         });
         

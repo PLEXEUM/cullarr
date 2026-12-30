@@ -296,6 +296,14 @@ async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
             (movie_id,)
         ).fetchone()
 
+        # Collection cards send the collection_id in place of a movie_id —
+        # fall back to a collection_id lookup when no movie row matches.
+        if not existing:
+            existing = conn.execute(
+                "SELECT movie_id, movie_title, collection_id FROM scored_movies_cache WHERE collection_id = ? LIMIT 1",
+                (movie_id,)
+            ).fetchone()
+
         if not existing:
             raise HTTPException(status_code=404, detail="Movie not found in cache")
 
