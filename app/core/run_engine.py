@@ -411,6 +411,19 @@ async def run_score_cycle():
         engine.reload_config()  # <-- ADD THIS LINE
         logger.info(f"DEBUG: size_max_gb = {engine.size_max_gb}, age_max_days = {engine.age_max_days}")  # <-- ADD THIS LINE
         
+        # Stamp keep_forever from cache onto Radarr movie dicts so the scoring
+        # engine forces raw_score = 0 for kept movies and their collections.
+        kept_rows = conn.execute(
+            "SELECT movie_id, collection_id FROM scored_movies_cache WHERE keep_forever = 1"
+        ).fetchall()
+        kept_movie_ids = {r["movie_id"] for r in kept_rows if r["movie_id"]}
+        kept_collection_ids = {r["collection_id"] for r in kept_rows if r["collection_id"]}
+        for movie in movies:
+            if movie.get("id") in kept_movie_ids:
+                movie["keep_forever"] = True
+            elif movie.get("collection", {}).get("tmdbId") in kept_collection_ids if isinstance(movie.get("collection"), dict) else False:
+                movie["keep_forever"] = True
+
         _active_run["current_movie"] = f"Scoring {len(movies)} movies..."
         _active_run["current"] = 30
         
