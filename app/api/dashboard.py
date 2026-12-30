@@ -315,6 +315,7 @@ async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
                 "UPDATE scored_movies_cache SET keep_forever = ? WHERE collection_id = ?",
                 (keep_value, collection_id)
             )
+            conn.commit()
             logger.info(
                 f"Set keep_forever={keep_value} for collection {collection_id} "
                 f"(triggered by movie {movie_id})"
@@ -330,6 +331,7 @@ async def set_keep_movie(movie_id: int, keep: bool = True) -> Dict[str, Any]:
                 "UPDATE scored_movies_cache SET keep_forever = ? WHERE movie_id = ?",
                 (keep_value, movie_id)
             )
+            conn.commit()
             logger.info(f"Set keep_forever={keep_value} for movie {movie_id} ({existing['movie_title']})")
             return {
                 "success": True,
