@@ -7,63 +7,60 @@ from app.utils.logger import get_logger
 logger = get_logger()
 
 # Quality to score mapping (0 = keep, 1 = delete priority)
+# Keys are lowercase so Radarr casing (Bluray vs BluRay) always matches.
 QUALITY_SCORES = {
-    "4K": 0.0,
+    "4k": 0.0,
     "2160p": 0.0,
-    "Bluray-2160p": 0.01,
-    "Bluray-4K": 0.03,
-    "WEBDL-2160p": 0.05,
-    "WEB-DL-2160p": 0.07,
-    "WEBrip-2160p": 0.09,
-    "1440p": 0.20,
-    "Bluray-1440p": 0.21,
-    "WEBDL-1440p": 0.25,
-    "WEBrip-1440p": 0.29,
-    "1080p": 0.3,
-    "Bluray-1080p": 0.37,
-    "BluRay-1080p": 0.33,
-    "WEBDL-1080p": 0.35,
-    "WEB-DL-1080p": 0.37,
-    "WEBrip-1080p": 0.39,
-    "720p": 0.5,
-    "Bluray-720p": 0.51,
-    "BluRay-720p": 0.53,
-    "WEBDL-720p": 0.55,
-    "WEB-DL-720p": 0.57,
-    "WEBrip-720p": 0.59,
-    "480p": 0.70,       
-    "Bluray-480p": 0.71,
-    "WEBDL-480p": 0.75,
-    "WEBrip-480p": 0.79,
-    "DVD": 0.9,
-    "DVD-Rip": 0.9,
-    "DVDRip": 0.9,
-    "SD": 1.0,
-    "Unknown": 0.9,
+    "bluray-2160p": 0.00,
+    "bluray-4k": 0.00,
+    "webdl-2160p": 0.00,
+    "web-dl-2160p": 0.00,
+    "webrip-2160p": 0.00,
+    "1440p": 0.0,
+    "bluray-1440p": 0.0,
+    "webdl-1440p": 0.0,
+    "webrip-1440p": 0.0,
+    "1080p": 0.0,
+    "bluray-1080p": 0.0,
+    "webdl-1080p": 0.0,
+    "web-dl-1080p": 0.0,
+    "webrip-1080p": 0.0,
+    "720p": 0.40,
+    "bluray-720p": 0.41,
+    "webdl-720p": 0.43,
+    "web-dl-720p": 0.45,
+    "webrip-720p": 0.47,
+    "480p": 0.60,
+    "bluray-480p": 0.61,
+    "webdl-480p": 0.63,
+    "webrip-480p": 0.65,
+    "dvd": 0.80,
+    "dvd-rip": 0.80,
+    "dvdrip": 0.80,
+    "sd": 1.0,
+    "unknown": 0.90,
 }
 
 
 def get_quality_score(quality_name: str) -> float:
     """Get score for quality name (0-1, higher = more deletable)."""
     if not quality_name:
-        return 0.5
-    if quality_name in QUALITY_SCORES:
-        return QUALITY_SCORES[quality_name]
-    for key, score in QUALITY_SCORES.items():
-        if quality_name.lower() == key.lower():
-            return score
-    q_lower = quality_name.lower()
-    if "2160p" in q_lower or "4k" in q_lower:
+        return 0.90
+    q_lower = quality_name.strip().lower()
+    if q_lower in QUALITY_SCORES:
+        return QUALITY_SCORES[q_lower]
+    # Name not in the map: use the same scores as the base names.
+    if "2160p" in q_lower or "4k" in q_lower or "1440p" in q_lower or "1080p" in q_lower:
         return 0.0
-    elif "1080p" in q_lower:
-        return 0.3
-    elif "720p" in q_lower:
-        return 0.6
-    elif "dvd" in q_lower:
-        return 0.9
-    elif "sd" in q_lower:
+    if "720p" in q_lower:
+        return 0.40
+    if "480p" in q_lower:
+        return 0.60
+    if "dvd" in q_lower:
+        return 0.80
+    if "sd" in q_lower:
         return 1.0
-    return 0.5
+    return 0.90
 
 # Play count scoring lookup (stepped)
 PLAY_SCORES = {
@@ -185,7 +182,8 @@ class ScoringEngine:
         if settings:
             self.protection_days = settings["protection_days"]
             self.collection_grouping = bool(settings["collection_grouping"])
-            self.score_base_floor = settings["score_base_floor"] or 10 
+            floor = settings["score_base_floor"]
+            self.score_base_floor = 10 if floor is None else floor
         else:
             self.protection_days = 30
             self.collection_grouping = False
@@ -232,10 +230,13 @@ class ScoringEngine:
                 # Handle ISO format with Zulu timezone
                 added_str_clean = added_str.replace("Z", "+00:00")
                 added = datetime.fromisoformat(added_str_clean)
-                # Remove timezone info to make it naive for subtraction
+                # Compare in the same timezone so the age is exact
                 if added.tzinfo is not None:
-                    added = added.replace(tzinfo=None)
-                age_days = (datetime.now() - added).days
+                    age_days = (datetime.now(added.tzinfo) - added).days
+                else:
+                    age_days = (datetime.now() - added).days
+                # A future date should not give a negative age
+                age_days = max(age_days, 0)
             except Exception as e:
                 logger.warning(f"Failed to parse date '{added_str}' for {movie.get('title')}: {e}")
                 age_days = 0
@@ -278,7 +279,7 @@ class ScoringEngine:
         # Reverse sigmoid: high ratings → low raw, low ratings → high raw
         tmdb_rating = movie.get("ratings", {}).get("tmdb", {}).get("value") or movie.get("tmdbRating") or 5.0
         rating_normalized = tmdb_rating / 10.0
-        steepness = 10.0  # More aggressive than previous 8.0
+        steepness = 4.0  # Softer curve so mid-range ratings spread out
         rating_raw = 1.0 / (1.0 + math.exp(steepness * (rating_normalized - 0.50)))
 
         # Quality
@@ -394,10 +395,26 @@ class ScoringEngine:
         # monitored_contrib removed (always 0)
         watched_contrib = watched_raw * self.watched_weight
 
-        raw_score = (
-            age_contrib + size_contrib + rating_contrib +
-            quality_contrib + watched_contrib  # monitored removed
+        # Normalize by the sum of active weights so the base score
+        # always spans 0-1 regardless of slider settings or Plex.
+        weight_total = (
+            self.age_weight + self.size_weight + self.rating_weight +
+            self.quality_weight + (self.watched_weight if plex_enabled else 0.0)
         )
+
+        if weight_total > 0:
+            raw_score = (
+                age_contrib + size_contrib + rating_contrib +
+                quality_contrib + watched_contrib  # monitored removed
+            ) / weight_total
+            # Scale each factor's points the same way as the total
+            age_contrib /= weight_total
+            size_contrib /= weight_total
+            rating_contrib /= weight_total
+            quality_contrib /= weight_total
+            watched_contrib /= weight_total
+        else:
+            raw_score = 0.0
 
         # ===== APPLY FULL PROTECTION =====
         if is_protected:
@@ -440,9 +457,15 @@ class ScoringEngine:
                 "weight": self.raw_weights["watched"], "contribution": watched_contrib,
                 "details": self._get_watched_details(play_count, watched_details, plex_enabled, age_days, self.protection_days),
                 "skipped": not plex_enabled,
+                "skipped": not plex_enabled,
                 "skip_reason": "Plex not configured" if not plex_enabled else None,
             },
         ]
+
+        # When the total is zeroed, show no points from the factors
+        if is_protected or keep_forever:
+            for factor in factors:
+                factor["contribution"] = 0.0
 
         return {
             "score": raw_score,
@@ -489,21 +512,6 @@ class ScoringEngine:
             details += f" (protected: {protection_days} days)"
     
         return details
-
-    def normalize_scores(self, scored_movies: List[Dict]) -> List[Dict]:
-        """Normalize raw scores to 0-100 scale."""
-        if not scored_movies:
-            return []
-
-        max_score = max(m.get("raw_score", 0) for m in scored_movies)
-        if max_score == 0:
-            for m in scored_movies:
-                m["normalized_score"] = 0
-        else:
-            for m in scored_movies:
-                m["normalized_score"] = (m["raw_score"] / max_score) * 100
-
-        return scored_movies
 
     def group_into_collections(self, scored_movies: List[Dict]) -> List[Dict]:
         """
@@ -556,6 +564,26 @@ class ScoringEngine:
             
             total_size = sum(m["size_gb"] for m in movies)
             oldest_age = max(m["age_days"] for m in movies)
+
+            # Average each factor across all members so the breakdown
+            # matches the collection's average score.
+            avg_factors = []
+            if movies[0]["factors"]:
+                for idx, factor in enumerate(movies[0]["factors"]):
+                    member_factors = [m["factors"][idx] for m in movies if m["factors"]]
+                    total_raw = sum(f["raw_score"] for f in member_factors)
+                    total_contrib = sum(f["contribution"] for f in member_factors)
+                    if factor["key"] == "quality":
+                        names = sorted({m["quality"] for m in movies if m.get("quality")})
+                        details = ", ".join(names)
+                    else:
+                        details = f"Average of {len(member_factors)} movies"
+                    avg_factors.append({
+                        **factor,
+                        "raw_score": total_raw / len(member_factors),
+                        "contribution": total_contrib / len(member_factors),
+                        "details": details,
+                    })
 
             result.append({
                 "is_collection": True,

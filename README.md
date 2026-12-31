@@ -101,22 +101,24 @@ Access the web interface at `http://localhost:7447`
 
 ## Scoring Factors
 
-| Factor | Slider Range | Default | Influence | Description |
-|--------|--------------|---------|-----------|-------------|
+| Factor | Slider Range | Default | Weight | Description |
+|--------|--------------|---------|--------|-------------|
 | **Age** | 1-10 | 5 | 2-20% | Movies added longer ago score higher |
 | **Size** | 1-10 | 5 | 2-20% | Larger files score higher |
 | **Rating** | 1-10 | 5 | 2-20% | Lower TMDB ratings score higher |
-| **Quality** | 1-10 | 5 | 2-20% | SD/DVD before 1080p before 4K |
+| **Quality** | 1-10 | 5 | 2-20% | 1080p and higher score 0. Lower quality scores higher |
 | **Watched** | 1-10 | 5 | 2-20% | Unwatched movies score highest |
 | **Score Base Floor** | User Setting | 10 (0-50) | Adds a minimum score to all movies. Higher values make more movies visible in the queue. Set to 0 for raw scores. |
 
+**Quality baseline:** 1080p, 1440p, 2160p, and 4K all score 0 for quality. This makes 1080p the sweet spot. Movies below 1080p score higher: 720p is 0.40 to 0.47, 480p is 0.60 to 0.65, DVD is 0.80, and SD is 1.0. Unknown quality scores 0.90 so it ranks toward deletion.
+
 ### How It Works
 
-Each slider independently controls its factor's influence. A slider at **10** gives that factor its maximum influence (20%), while a slider at **1** gives minimum influence (2%). Sliders do not affect each other — lowering one slider only reduces that factor's contribution, it does not automatically increase others.
+Each slider sets that factor's **share** of the base score. A slider at 10 counts twice as much as a slider at 5. Cullarr divides each factor's share by the sum of all active sliders. So the base score always spans 0 to 100, whatever the slider values are. Raising one slider shifts the shares of the others, and the total stays 100.
 
-### Total Influence
+All sliders at 5 gives each factor 20% of the base score. If Age is at 10 and the rest stay at 5, Age gets about 33% and each other factor about 17%.
 
-The sum of all sliders determines the overall scoring sensitivity. For example, all sliders at 5 gives 50% total influence (each slider at 5 = 10% influence × 5 sliders = 50%). This is intentional — you don't need to maximize every slider to get useful results. The scoring system works effectively at any total influence level, and scores are always displayed on a 0-100 scale for easy comparison.
+When Plex is not configured, the Watched slider is left out of the sum. The other factors keep their full shares.
 
 ### Score Base Floor
 
@@ -140,11 +142,11 @@ Without a floor, the safest movies would cluster near 0, making it difficult to 
 | 0.50      | 50        | 60         | 70         |
 | 0.90      | 90        | 100        | 110*       |
 
-*Scores are capped at 100 for display, but the underlying logic uses the full value.
+*Scores above 100 are kept. A higher floor lifts every movie by the same number of points. Use it when no movie reaches your deletion threshold.
 
 ### Understanding Your Scores
 
-Scores are displayed on a 0-100 scale, with a **configurable base floor** (default 10) added to all movies. The floor ensures even the safest movies remain visible in the queue.
+Scores start on a 0-100 base, with a **configurable base floor** (default 10) added to every movie. The floor lifts the lowest scores so the safest movies stay visible in the queue.
 
 | Score Range | Priority | Description |
 |-------------|----------|-------------|
@@ -153,7 +155,7 @@ Scores are displayed on a 0-100 scale, with a **configurable base floor** (defau
 | **50-69** | Lower | Lower priority — generally safe movies with some deletable traits |
 | **10-49** | Very Safe | Very safe — recently added, high quality, watched, or highly rated |
 
-*Note: If you set the floor to 0, raw scores below 10 will appear.*
+*Note: With the floor at 0, the score is the plain base score from 0 to 100.*
 
 ---
 
@@ -281,7 +283,7 @@ cullarr/
 **No Movies in Score Queue**
 - Run a manual score run first
 - Verify Radarr has movies with files
-- Check scoring weights aren't all minimum
+- Lower the deletion threshold or raise the Score Base Floor
 
 ---
 
